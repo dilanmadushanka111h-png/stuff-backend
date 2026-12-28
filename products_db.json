@@ -1,0 +1,14 @@
+[
+  {
+    "id": "test_sec_01",
+    "name": "Security Verified Item",
+    "description": "HMAC Protected",
+    "variants": [
+      {
+        "weight": "100g",
+        "price": 99.0
+      }
+    ],
+    "imageBase64": null
+  }
+]
