@@ -39,16 +39,20 @@ class CreateOrderRequest(BaseModel):
     product_name: str
     quantity: int = 1
     total_price: float
+    payment_slip_base64: Optional[str] = None
 
 class UpdateOrderTrackingRequest(BaseModel):
     status: str
     lalamove_link: Optional[str] = None
     rider_note: Optional[str] = None
+    payment_status: Optional[str] = None
 
 @router.post("/create")
 def create_order(order: CreateOrderRequest):
+    has_slip = bool(order.payment_slip_base64 and len(order.payment_slip_base64.strip()) > 20)
     new_order = {
         "order_id": f"ORD-{uuid.uuid4().hex[:6].upper()}",
+        "invoice_no": f"INV-{datetime.now().strftime("%Y%m%d")}-{uuid.uuid4().hex[:4].upper()}",
         "user_id": order.user_id,
         "customer_name": order.customer_name,
         "phone": order.phone,
@@ -56,9 +60,11 @@ def create_order(order: CreateOrderRequest):
         "product_name": order.product_name,
         "quantity": order.quantity,
         "total_price": order.total_price,
+        "payment_status": "SLIP UPLOADED (PENDING VERIFICATION)" if has_slip else "UNPAID",
+        "payment_slip_base64": order.payment_slip_base64 if has_slip else None,
         "status": "Pending",
         "lalamove_link": "",
-        "rider_note": "Order received. Waiting for Lalamove rider assignment.",
+        "rider_note": "Payment slip received. Waiting for Admin verification & Lalamove rider.",
         "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     }
     conn = get_conn()
@@ -114,6 +120,8 @@ def update_order_tracking(order_id: str, data: UpdateOrderTrackingRequest):
                         o["lalamove_link"] = data.lalamove_link.strip()
                     if data.rider_note is not None:
                         o["rider_note"] = data.rider_note.strip()
+                    if data.payment_status is not None:
+                        o["payment_status"] = data.payment_status.strip()
                     cur.execute("UPDATE orders SET data = %s::jsonb WHERE order_id = %s;", (json.dumps(o), order_id))
                     return {"status": "updated", "order": o}
         finally:
@@ -127,6 +135,8 @@ def update_order_tracking(order_id: str, data: UpdateOrderTrackingRequest):
                 o["lalamove_link"] = data.lalamove_link.strip()
             if data.rider_note is not None:
                 o["rider_note"] = data.rider_note.strip()
+            if data.payment_status is not None:
+                o["payment_status"] = data.payment_status.strip()
             save_orders(orders)
             return {"status": "updated", "order": o}
     raise HTTPException(status_code=404, detail="Order not found")
