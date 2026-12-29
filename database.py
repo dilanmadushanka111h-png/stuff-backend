@@ -1,9 +1,8 @@
 import os
-import json
 import psycopg2
 from psycopg2.extras import RealDictCursor
 
-DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://stuff_db_zadt_user:E4mWmhLIJUzRZUdQBcJqECH2kfpifmWo@dpg-dcpltrd6e07s73ec7eog-a/stuff_db_zadt").strip()
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
 
