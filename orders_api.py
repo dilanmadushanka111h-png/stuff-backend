@@ -5,11 +5,20 @@ from datetime import datetime
 from typing import Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
+from database import get_conn
 
 router = APIRouter(prefix="/orders", tags=["Orders & Lalamove Tracking"])
 ORDERS_DB_FILE = "orders_db.json"
 
 def load_orders():
+    conn = get_conn()
+    if conn:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT data FROM orders ORDER BY created_at DESC;")
+                return [row["data"] for row in cur.fetchall()]
+        finally:
+            conn.close()
     if not os.path.exists(ORDERS_DB_FILE):
         return []
     with open(ORDERS_DB_FILE, "r") as f:
@@ -32,14 +41,12 @@ class CreateOrderRequest(BaseModel):
     total_price: float
 
 class UpdateOrderTrackingRequest(BaseModel):
-    status: str  # Pending, Preparing, Out for Delivery, Delivered, Cancelled
+    status: str
     lalamove_link: Optional[str] = None
     rider_note: Optional[str] = None
 
-# 1. User විසින් නව Order එකක් දැමීම
 @router.post("/create")
 def create_order(order: CreateOrderRequest):
-    orders = load_orders()
     new_order = {
         "order_id": f"ORD-{uuid.uuid4().hex[:6].upper()}",
         "user_id": order.user_id,
@@ -54,25 +61,64 @@ def create_order(order: CreateOrderRequest):
         "rider_note": "Order received. Waiting for Lalamove rider assignment.",
         "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     }
+    conn = get_conn()
+    if conn:
+        try:
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "INSERT INTO orders (order_id, user_id, created_at, data) VALUES (%s, %s, %s, %s::jsonb);",
+                        (new_order["order_id"], new_order["user_id"], new_order["created_at"], json.dumps(new_order))
+                    )
+            return {"status": "success", "order": new_order}
+        finally:
+            conn.close()
+
+    orders = load_orders()
     orders.insert(0, new_order)
     save_orders(orders)
     return {"status": "success", "order": new_order}
 
-# 2. User ට තමන්ගේ Orders සහ Tracking Link බැලීම
 @router.get("/user/{user_id}")
 def get_user_orders(user_id: str):
+    conn = get_conn()
+    if conn:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT data FROM orders WHERE user_id = %s ORDER BY created_at DESC;", (user_id,))
+                return {"orders": [row["data"] for row in cur.fetchall()]}
+        finally:
+            conn.close()
     orders = load_orders()
     user_orders = [o for o in orders if o["user_id"] == user_id]
     return {"orders": user_orders}
 
-# 3. Admin ට සියලුම Orders බැලීම
 @router.get("/all")
 def get_all_orders():
     return {"orders": load_orders()}
 
-# 4. Admin විසින් Lalamove Tracking Link එක සහ Status එක Update කිරීම
 @router.put("/update/{order_id}")
 def update_order_tracking(order_id: str, data: UpdateOrderTrackingRequest):
+    conn = get_conn()
+    if conn:
+        try:
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT data FROM orders WHERE order_id = %s;", (order_id,))
+                    row = cur.fetchone()
+                    if not row:
+                        raise HTTPException(status_code=404, detail="Order not found")
+                    o = row["data"]
+                    o["status"] = data.status
+                    if data.lalamove_link is not None:
+                        o["lalamove_link"] = data.lalamove_link.strip()
+                    if data.rider_note is not None:
+                        o["rider_note"] = data.rider_note.strip()
+                    cur.execute("UPDATE orders SET data = %s::jsonb WHERE order_id = %s;", (json.dumps(o), order_id))
+                    return {"status": "updated", "order": o}
+        finally:
+            conn.close()
+
     orders = load_orders()
     for o in orders:
         if o["order_id"] == order_id:
@@ -84,3 +130,20 @@ def update_order_tracking(order_id: str, data: UpdateOrderTrackingRequest):
             save_orders(orders)
             return {"status": "updated", "order": o}
     raise HTTPException(status_code=404, detail="Order not found")
+
+@router.delete("/delete/{order_id}")
+def delete_order(order_id: str):
+    conn = get_conn()
+    if conn:
+        try:
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM orders WHERE order_id = %s;", (order_id,))
+            return {"status": "deleted", "order_id": order_id}
+        finally:
+            conn.close()
+
+    orders = load_orders()
+    new_orders = [o for o in orders if o["order_id"] != order_id]
+    save_orders(new_orders)
+    return {"status": "deleted", "order_id": order_id}

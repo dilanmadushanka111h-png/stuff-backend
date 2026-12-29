@@ -7,18 +7,22 @@ from typing import List, Optional, Dict
 from fastapi import FastAPI, Request, HTTPException, Header, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from database import get_conn, init_db
 
 app = FastAPI(title="STUFF All-in-One Hardened API", docs_url=None, redoc_url=None)
+
+@app.on_event("startup")
+def startup_event():
+    init_db()
+
 from biometric_auth import router as biometric_router
 app.include_router(biometric_router)
 from orders_api import router as orders_router
 app.include_router(orders_router)
 
-# Must match the API Secret Key configured in the Flutter App
 API_SECRET = os.getenv("STUFF_API_SECRET", "STUFF_SECRET_KEY_2026")
 DB_FILE = "products_db.json"
 
-# In-memory Replay & Rate-Limit caches
 USED_NONCES: Dict[str, float] = {}
 RATE_LIMIT: Dict[str, List[float]] = {}
 
@@ -43,7 +47,7 @@ class Product(BaseModel):
 def check_rate_limit(client_ip: str):
     now = time.time()
     history = [t for t in RATE_LIMIT.get(client_ip, []) if now - t < 60]
-    if len(history) >= 30:
+    if len(history) >= 60:
         raise HTTPException(status_code=429, detail="Rate limit exceeded. Try again later.")
     history.append(now)
     RATE_LIMIT[client_ip] = history
@@ -61,7 +65,6 @@ async def verify_hmac_signature(
     if not x_timestamp or not x_nonce or not x_signature:
         raise HTTPException(status_code=401, detail="Missing security headers")
 
-    # 1. Verify Timestamp (30-second Replay Window)
     try:
         req_ts = int(x_timestamp)
     except ValueError:
@@ -71,7 +74,6 @@ async def verify_hmac_signature(
     if abs(now - req_ts) > 30:
         raise HTTPException(status_code=401, detail="Request expired (Replay Attack Blocked)")
 
-    # 2. Verify Nonce Uniqueness
     for k, exp in list(USED_NONCES.items()):
         if exp < now:
             del USED_NONCES[k]
@@ -79,7 +81,6 @@ async def verify_hmac_signature(
         raise HTTPException(status_code=401, detail="Duplicate nonce (Replay Attack Blocked)")
     USED_NONCES[x_nonce] = now + 60
 
-    # 3. Verify HMAC-SHA256 Signature
     raw_body = (await request.body()).decode("utf-8")
     canonical = f"{request.method.upper()}|{request.url.path}|{x_timestamp}|{x_nonce}|{raw_body}"
     expected_sig = hmac.new(
@@ -92,14 +93,19 @@ async def verify_hmac_signature(
         raise HTTPException(status_code=403, detail="Invalid HMAC Signature (Tampering Detected)")
 
 def load_db() -> List[dict]:
+    conn = get_conn()
+    if conn:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT data FROM products;")
+                rows = cur.fetchall()
+                return [row["data"] for row in rows]
+        finally:
+            conn.close()
     if not os.path.exists(DB_FILE):
         return []
     with open(DB_FILE, "r", encoding="utf-8") as f:
         return json.load(f)
-
-def save_db(items: List[dict]):
-    with open(DB_FILE, "w", encoding="utf-8") as f:
-        json.dump(items, f, indent=2)
 
 @app.get("/products")
 async def get_products(request: Request):
@@ -109,21 +115,51 @@ async def get_products(request: Request):
 
 @app.post("/products", dependencies=[Depends(verify_hmac_signature)])
 async def upsert_product(product: Product):
+    prod_dict = product.model_dump()
+    conn = get_conn()
+    if conn:
+        try:
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO products (id, data)
+                        VALUES (%s, %s::jsonb)
+                        ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data;
+                        """,
+                        (product.id, json.dumps(prod_dict))
+                    )
+            return {"status": "secured_and_saved", "id": product.id}
+        finally:
+            conn.close()
+
     items = load_db()
     updated = False
     for idx, item in enumerate(items):
         if item["id"] == product.id:
-            items[idx] = product.model_dump()
+            items[idx] = prod_dict
             updated = True
             break
     if not updated:
-        items.append(product.model_dump())
-    save_db(items)
+        items.append(prod_dict)
+    with open(DB_FILE, "w", encoding="utf-8") as f:
+        json.dump(items, f, indent=2)
     return {"status": "secured_and_saved", "id": product.id}
 
 @app.delete("/products/{product_id}", dependencies=[Depends(verify_hmac_signature)])
 async def delete_product(product_id: str):
+    conn = get_conn()
+    if conn:
+        try:
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM products WHERE id = %s;", (product_id,))
+            return {"status": "secured_and_deleted", "id": product_id}
+        finally:
+            conn.close()
+
     items = load_db()
     new_items = [i for i in items if i["id"] != product_id]
-    save_db(new_items)
+    with open(DB_FILE, "w", encoding="utf-8") as f:
+        json.dump(new_items, f, indent=2)
     return {"status": "secured_and_deleted", "id": product_id}

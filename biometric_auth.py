@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.exceptions import InvalidSignature
+from database import get_conn
 
 router = APIRouter(prefix="/biometric", tags=["Biometric Auth"])
 
@@ -15,16 +16,49 @@ SECRET_JWT_KEY = os.getenv("JWT_SECRET", "CHANGE_THIS_SUPER_SECRET_KEY_2026")
 KEYS_FILE = "biometric_keys.json"
 active_challenges = {}
 
-def load_keys():
+def get_user_key(user_id: str):
+    conn = get_conn()
+    if conn:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT public_key_pem FROM biometric_keys WHERE user_id = %s;", (user_id,))
+                row = cur.fetchone()
+                return row["public_key_pem"] if row else None
+        finally:
+            conn.close()
     if os.path.exists(KEYS_FILE):
         try:
             with open(KEYS_FILE, "r") as f:
-                return json.load(f)
+                return json.load(f).get(user_id)
         except Exception:
-            return {}
-    return {}
+            return None
+    return None
 
-def save_keys(keys):
+def save_user_key(user_id: str, public_key_pem: str):
+    conn = get_conn()
+    if conn:
+        try:
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO biometric_keys (user_id, public_key_pem)
+                        VALUES (%s, %s)
+                        ON CONFLICT (user_id) DO UPDATE SET public_key_pem = EXCLUDED.public_key_pem;
+                        """,
+                        (user_id, public_key_pem)
+                    )
+            return
+        finally:
+            conn.close()
+    keys = {}
+    if os.path.exists(KEYS_FILE):
+        try:
+            with open(KEYS_FILE, "r") as f:
+                keys = json.load(f)
+        except Exception:
+            keys = {}
+    keys[user_id] = public_key_pem
     with open(KEYS_FILE, "w") as f:
         json.dump(keys, f)
 
@@ -38,29 +72,26 @@ class VerifyBiometricRequest(BaseModel):
 
 @router.post("/register")
 def register_biometric(data: RegisterBiometricRequest):
-    keys = load_keys()
-    keys[data.user_id] = data.public_key_pem
-    save_keys(keys)
+    save_user_key(data.user_id, data.public_key_pem)
     return {"status": "Biometric Public Key Registered Successfully"}
 
 @router.get("/challenge/{user_id}")
 def get_challenge(user_id: str):
-    keys = load_keys()
-    if user_id not in keys:
+    if not get_user_key(user_id):
         raise HTTPException(status_code=404, detail="Biometric not enabled for this user")
-    challenge = base64.b64encode(os.urandom(32)).decode('utf-8')
+    challenge = base64.b64encode(os.urandom(32)).decode("utf-8")
     active_challenges[user_id] = challenge
     return {"challenge": challenge}
 
 @router.post("/verify")
 def verify_biometric(data: VerifyBiometricRequest):
     user_id = data.user_id
-    keys = load_keys()
-    if user_id not in keys or user_id not in active_challenges:
+    pem = get_user_key(user_id)
+    if not pem or user_id not in active_challenges:
         raise HTTPException(status_code=400, detail="Invalid request or challenge expired")
 
-    challenge = active_challenges.pop(user_id).encode('utf-8')
-    public_key_pem = keys[user_id].encode('utf-8')
+    challenge = active_challenges.pop(user_id).encode("utf-8")
+    public_key_pem = pem.encode("utf-8")
     signature = base64.b64decode(data.signature_b64)
 
     try:
