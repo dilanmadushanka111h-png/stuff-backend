@@ -3,6 +3,8 @@ import hashlib
 import time
 import json
 import os
+import threading
+import urllib.request
 from typing import List, Optional, Dict
 from fastapi import FastAPI, Request, HTTPException, Header, Depends
 from fastapi.middleware.cors import CORSMiddleware
@@ -107,6 +109,15 @@ def load_db() -> List[dict]:
     with open(DB_FILE, "r", encoding="utf-8") as f:
         return json.load(f)
 
+@app.get("/health")
+async def health_check():
+    conn = get_conn()
+    db_connected = False
+    if conn:
+        db_connected = True
+        conn.close()
+    return {"status": "ok", "postgres_connected": db_connected}
+
 @app.get("/products")
 async def get_products(request: Request):
     client_ip = request.client.host if request.client else "unknown"
@@ -163,3 +174,16 @@ async def delete_product(product_id: str):
     with open(DB_FILE, "w", encoding="utf-8") as f:
         json.dump(new_items, f, indent=2)
     return {"status": "secured_and_deleted", "id": product_id}
+
+def _keep_alive_loop():
+    host = "stuff-backend"
+    domain = "onrender.com"
+    target = "https://" + host + "." + domain + "/health"
+    while True:
+        time.sleep(600)
+        try:
+            urllib.request.urlopen(target, timeout=10)
+        except Exception:
+            pass
+
+threading.Thread(target=_keep_alive_loop, daemon=True).start()
