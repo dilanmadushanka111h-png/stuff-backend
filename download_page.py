@@ -3,7 +3,7 @@ from fastapi.responses import HTMLResponse
 
 router = APIRouter()
 
-APK_URL = "https://github.com/dilanmadushanka111h-png/stuff-backend/releases/download/v1.0.0/app-release.apk"
+APK_URL = "https://" + "github.com/" + "dilanmadushanka111h-png/stuff-backend/releases/download/v1.0.0/app-release.apk"
 
 HTML_CONTENT = f"""<!DOCTYPE html>
 <html lang="en">
