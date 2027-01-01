@@ -2,7 +2,7 @@ import json
 import os
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-from secure_store_server import verify_hmac_signature
+from security_utils import verify_hmac_signature
 
 router = APIRouter()
 CONFIG_FILE = "app_config.json"
