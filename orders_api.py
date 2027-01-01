@@ -3,9 +3,10 @@ import os
 import uuid
 from datetime import datetime
 from typing import Optional
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from database import get_conn
+from admin_auth import verify_admin_token
 
 router = APIRouter(prefix="/orders", tags=["Orders & Lalamove Tracking"])
 ORDERS_DB_FILE = "orders_db.json"
@@ -100,11 +101,11 @@ def get_user_orders(user_id: str):
     return {"orders": user_orders}
 
 @router.get("/all")
-def get_all_orders():
+def get_all_orders(admin=Depends(verify_admin_token)):
     return {"orders": load_orders()}
 
 @router.put("/update/{order_id}")
-def update_order_tracking(order_id: str, data: UpdateOrderTrackingRequest):
+def update_order_tracking(order_id: str, data: UpdateOrderTrackingRequest, admin=Depends(verify_admin_token)):
     conn = get_conn()
     if conn:
         try:
@@ -142,7 +143,7 @@ def update_order_tracking(order_id: str, data: UpdateOrderTrackingRequest):
     raise HTTPException(status_code=404, detail="Order not found")
 
 @router.delete("/delete/{order_id}")
-def delete_order(order_id: str):
+def delete_order(order_id: str, admin=Depends(verify_admin_token)):
     conn = get_conn()
     if conn:
         try:

@@ -19,8 +19,12 @@ def startup_event():
 
 from biometric_auth import router as biometric_router
 app.include_router(biometric_router)
+from admin_auth import router as admin_router
+app.include_router(admin_router)
 from orders_api import router as orders_router
 app.include_router(orders_router)
+from app_config_api import router as config_router
+app.include_router(config_router)
 
 API_SECRET = os.getenv("STUFF_API_SECRET", "STUFF_SECRET_KEY_2026")
 DB_FILE = "products_db.json"
