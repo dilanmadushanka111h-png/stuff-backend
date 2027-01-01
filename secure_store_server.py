@@ -25,6 +25,8 @@ from orders_api import router as orders_router
 app.include_router(orders_router)
 from app_config_api import router as config_router
 app.include_router(config_router)
+from download_page import router as download_router
+app.include_router(download_router)
 
 API_SECRET = os.getenv("STUFF_API_SECRET", "STUFF_SECRET_KEY_2026")
 DB_FILE = "products_db.json"
