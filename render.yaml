@@ -3,7 +3,7 @@ services:
 - type: web
   name: stuff-backend
   runtime: python
-  repo: https://github.com
+  repo: https://github.com/dilanmadushanka111h-png/stuff-backend
   plan: free
   envVars:
   - key: DATABASE_URL
